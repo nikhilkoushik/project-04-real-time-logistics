@@ -37,6 +37,7 @@ def main():
 
     producer = Producer({
         "bootstrap.servers": "127.0.0.1:9092",
+            "broker.address.family": "v4",
         "client.id": "project04-shipment-producer",
         "enable.idempotence": True,
     })

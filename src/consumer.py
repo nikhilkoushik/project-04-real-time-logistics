@@ -17,6 +17,7 @@ def main():
     consumer = Consumer(
         {
             "bootstrap.servers": "127.0.0.1:9092",
+            "broker.address.family": "v4",
             "group.id": GROUP_ID,
             "auto.offset.reset": "earliest",
             "enable.auto.commit": False,
