@@ -219,6 +219,154 @@ else:
 
 st.divider()
 
+st.subheader("Shipment Lifecycle Explorer")
+
+st.caption(
+    "Investigate the event history, current status, "
+    "and risk-alert lifecycle of a shipment."
+)
+
+if not shipments.empty:
+
+    shipment_options = sorted(
+        shipments["shipment_id"].dropna().unique()
+    )
+
+    selected_shipment = st.selectbox(
+        "Select a shipment",
+        shipment_options,
+        index=shipment_options.index("SHIP-10001")
+        if "SHIP-10001" in shipment_options
+        else 0,
+    )
+
+    @st.cache_data(ttl=10)
+    def load_shipment_history(shipment_id):
+        with get_connection() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+
+                cur.execute(
+                    """
+                    SELECT
+                        event_id,
+                        event_type,
+                        event_time,
+                        delay_days,
+                        expected_delivery_date,
+                        revised_delivery_date,
+                        kafka_offset
+                    FROM logistics.shipment_events
+                    WHERE shipment_id = %s
+                    ORDER BY event_time, event_id
+                    """,
+                    (shipment_id,),
+                )
+
+                history = pd.DataFrame(cur.fetchall())
+
+                cur.execute(
+                    """
+                    SELECT
+                        alert_type,
+                        severity,
+                        status,
+                        delay_days,
+                        created_at,
+                        resolved_at,
+                        resolution_reason
+                    FROM logistics.risk_alerts
+                    WHERE shipment_id = %s
+                    ORDER BY created_at
+                    """,
+                    (shipment_id,),
+                )
+
+                alert_history = pd.DataFrame(cur.fetchall())
+
+        return history, alert_history
+
+    if st.button("Refresh shipment history"):
+        load_shipment_history.clear()
+        st.rerun()
+
+    history, alert_history = load_shipment_history(
+        selected_shipment
+    )
+
+    selected_details = shipments[
+        shipments["shipment_id"] == selected_shipment
+    ].iloc[0]
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric(
+        "Latest Status",
+        selected_details["latest_event_type"]
+        .replace("SHIPMENT_", "")
+    )
+
+    col2.metric(
+        "Recorded Delay",
+        f"{selected_details['delay_days']} days"
+    )
+
+    col3.metric(
+        "Events Recorded",
+        len(history)
+    )
+
+    st.markdown("#### Event Timeline")
+
+    if not history.empty:
+        for _, event in history.iterrows():
+
+            event_label = event["event_type"].replace(
+                "SHIPMENT_", ""
+            )
+
+            with st.expander(
+                f"{event_label} | "
+                f"{event['event_time']}",
+                expanded=True,
+            ):
+                st.write(
+                    f"**Delay:** {event['delay_days']} days"
+                )
+
+                st.write(
+                    "**Expected delivery:** "
+                    f"{event['expected_delivery_date']}"
+                )
+
+                st.write(
+                    "**Revised delivery:** "
+                    f"{event['revised_delivery_date']}"
+                )
+
+                st.caption(
+                    f"Kafka offset: {event['kafka_offset']}"
+                )
+    else:
+        st.info("No event history found.")
+
+    st.markdown("#### Alert History")
+
+    if not alert_history.empty:
+        st.dataframe(
+            alert_history,
+            use_container_width=True,
+            hide_index=True,
+        )
+    else:
+        st.info(
+            "This shipment has no recorded high-delay alerts."
+        )
+
+else:
+    st.info("No shipments available for investigation.")
+
+st.divider()
+
 st.caption(
     "Local development dashboard. Data is refreshed every "
     "10 seconds on rerun or by clicking Refresh dashboard."
