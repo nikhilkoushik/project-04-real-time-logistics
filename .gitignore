@@ -6,3 +6,6 @@ __pycache__/
 .DS_Store
 data/raw/
 data/processed/
+
+.local_kafka_backup/
+.local_kafka_data/
