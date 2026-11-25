@@ -1,4 +1,6 @@
 import os
+import argparse
+
 from confluent_kafka import Consumer, KafkaError, KafkaException
 from pydantic import ValidationError
 
@@ -7,39 +9,57 @@ from shipment_event import ShipmentEvent
 
 
 TOPIC = "logistics.shipment.events.v1"
-GROUP_ID = os.getenv(
-    "KAFKA_GROUP_ID",
-    "project04-postgres-writer-v1",
-)
 
 
 def main():
-    consumer = Consumer(
-        {
-            "bootstrap.servers": "127.0.0.1:9092",
-            "broker.address.family": "v4",
-            "group.id": GROUP_ID,
-            "auto.offset.reset": "earliest",
-            "enable.auto.commit": False,
-        }
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--max-messages", type=int, default=11)
+    parser.add_argument("--idle-seconds", type=int, default=20)
+    args = parser.parse_args()
+
+    if args.max_messages < 1:
+        parser.error("--max-messages must be positive")
+
+    group_id = os.getenv(
+        "KAFKA_GROUP_ID",
+        "project04-postgres-batch-v1",
     )
+
+    consumer = Consumer({
+        "bootstrap.servers": "127.0.0.1:9092",
+        "broker.address.family": "v4",
+        "group.id": group_id,
+        "auto.offset.reset": "earliest",
+        "enable.auto.commit": False,
+    })
+
+    processed = 0
+    inserted = 0
+    duplicates = 0
+    alerts = 0
 
     try:
         with get_connection() as conn:
-            # Let store_event manage each transaction.
             conn.autocommit = True
 
             consumer.subscribe([TOPIC])
-            print("Kafka → PostgreSQL consumer started")
-            print(f"Consumer group: {GROUP_ID}")
 
-            empty_polls = 0
+            print("Kafka -> PostgreSQL batch consumer started")
+            print(f"Consumer group: {group_id}")
 
-            while empty_polls < 6:
-                message = consumer.poll(timeout=5.0)
+            idle_seconds = 0
+
+            while processed < args.max_messages:
+                message = consumer.poll(timeout=1.0)
 
                 if message is None:
-                    empty_polls += 1
+                    idle_seconds += 1
+
+                    if idle_seconds >= args.idle_seconds:
+                        raise TimeoutError(
+                            f"Received {processed} of "
+                            f"{args.max_messages} expected messages"
+                        )
                     continue
 
                 if message.error():
@@ -47,19 +67,22 @@ def main():
                         continue
                     raise KafkaException(message.error())
 
-                empty_polls = 0
+                idle_seconds = 0
 
                 try:
                     event = ShipmentEvent.model_validate_json(
                         message.value()
                     )
-                except ValidationError as error:
-                    print("Invalid event; offset NOT committed.")
+                except ValidationError as exc:
+                    print(
+                        f"INVALID EVENT at Kafka offset "
+                        f"{message.offset()}"
+                    )
                     raise RuntimeError(
-                        "Event validation failed"
-                    ) from error
+                        "Event validation failed; offset not committed"
+                    ) from exc
 
-                inserted = store_event(
+                was_inserted = store_event(
                     conn,
                     event,
                     message.topic(),
@@ -67,30 +90,38 @@ def main():
                     message.offset(),
                 )
 
-                if inserted:
-                    print(f"STORED: {event.event_id}")
-                    print(f"Shipment: {event.shipment_id}")
-                    print(f"Delay: {event.delay_days} days")
+                if was_inserted:
+                    inserted += 1
+                    result = "STORED"
 
                     if event.delay_days >= 5:
-                        print("HIGH-SEVERITY DELAY ALERT CREATED")
+                        alerts += 1
                 else:
-                    print(f"DUPLICATE SKIPPED: {event.event_id}")
+                    duplicates += 1
+                    result = "DUPLICATE"
 
+                # Database transaction has completed successfully.
+                # A failed offset commit leaves the event replayable.
                 consumer.commit(
                     message=message,
                     asynchronous=False,
                 )
 
-                print("Database transaction complete.")
-                print("Kafka offset committed.")
+                processed += 1
 
-                # Initial integration test: handle one event.
-                return
+                print(
+                    f"[{processed}/{args.max_messages}] "
+                    f"{result} | {event.shipment_id} | "
+                    f"{event.event_type} | "
+                    f"delay={event.delay_days} | "
+                    f"offset={message.offset()}"
+                )
 
-            raise TimeoutError(
-                "No new Kafka event available for this consumer group."
-            )
+            print("\nBATCH PROCESSING COMPLETE")
+            print(f"Processed: {processed}")
+            print(f"New database events: {inserted}")
+            print(f"Duplicates skipped: {duplicates}")
+            print(f"New high-delay alerts: {alerts}")
 
     finally:
         consumer.close()
