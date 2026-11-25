@@ -15,6 +15,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--max-messages", type=int, default=11)
     parser.add_argument("--idle-seconds", type=int, default=20)
+    parser.add_argument(
+        "--continuous",
+        action="store_true",
+        help="Keep consuming until stopped with Control+C",
+    )
     args = parser.parse_args()
 
     if args.max_messages < 1:
@@ -49,13 +54,13 @@ def main():
 
             idle_seconds = 0
 
-            while processed < args.max_messages:
+            while args.continuous or processed < args.max_messages:
                 message = consumer.poll(timeout=1.0)
 
                 if message is None:
                     idle_seconds += 1
 
-                    if idle_seconds >= args.idle_seconds:
+                    if not args.continuous and idle_seconds >= args.idle_seconds:
                         raise TimeoutError(
                             f"Received {processed} of "
                             f"{args.max_messages} expected messages"
@@ -111,7 +116,7 @@ def main():
                 processed += 1
 
                 print(
-                    f"[{processed}/{args.max_messages}] "
+                    f"[{processed}/{'∞' if args.continuous else args.max_messages}] "
                     f"{result} | {event.shipment_id} | "
                     f"{event.event_type} | "
                     f"delay={event.delay_days} | "
