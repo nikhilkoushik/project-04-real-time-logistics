@@ -161,3 +161,89 @@ def test_database_failure_rolls_back_event():
                 (invalid.event_id,),
             )
             assert cur.fetchone()[0] == 0
+
+
+def test_delivery_resolves_alert_and_stale_event_cannot_reopen():
+    delayed = make_event()
+
+    delivered = make_event(
+        shipment_id=delayed.shipment_id,
+        purchase_order_id=delayed.purchase_order_id,
+        event_type="SHIPMENT_DELIVERED",
+        event_time=delayed.event_time + timedelta(minutes=2),
+        delay_days=5,
+    )
+
+    stale_delay = make_event(
+        shipment_id=delayed.shipment_id,
+        purchase_order_id=delayed.purchase_order_id,
+        event_time=delayed.event_time + timedelta(minutes=1),
+        delay_days=5,
+    )
+
+    with get_connection() as conn:
+        conn.autocommit = True
+
+        with pytest.raises(RollbackTest):
+            with conn.transaction():
+
+                assert store_event(
+                    conn, delayed, "test.lifecycle", 0, 301
+                ) is True
+
+                assert store_event(
+                    conn, delivered, "test.lifecycle", 0, 302
+                ) is True
+
+                # This event arrived after delivery but has
+                # an earlier event timestamp.
+                assert store_event(
+                    conn, stale_delay, "test.lifecycle", 0, 303
+                ) is True
+
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT latest_event_id, latest_event_type
+                        FROM logistics.shipment_status
+                        WHERE shipment_id = %s
+                        """,
+                        (delayed.shipment_id,),
+                    )
+                    assert cur.fetchone() == (
+                        delivered.event_id,
+                        "SHIPMENT_DELIVERED",
+                    )
+
+                    cur.execute(
+                        """
+                        SELECT
+                            status,
+                            resolution_event_id,
+                            resolution_reason
+                        FROM logistics.risk_alerts
+                        WHERE shipment_id = %s
+                        """,
+                        (delayed.shipment_id,),
+                    )
+
+                    assert cur.fetchall() == [
+                        (
+                            "RESOLVED",
+                            delivered.event_id,
+                            "SHIPMENT_DELIVERED",
+                        )
+                    ]
+
+                raise RollbackTest()
+
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT COUNT(*)
+                FROM logistics.shipment_events
+                WHERE shipment_id = %s
+                """,
+                (delayed.shipment_id,),
+            )
+            assert cur.fetchone()[0] == 0

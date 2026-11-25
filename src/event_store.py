@@ -31,14 +31,26 @@ def store_event(
     partition: int,
     offset: int,
 ) -> bool:
-    """Persist one event and its derived state atomically.
-
-    Returns True for a newly stored event and False for a replay.
-    The caller commits the Kafka offset only after this returns.
     """
+    Atomically persist an event and update derived shipment state.
+
+    Returns True for a new event and False for an event-ID replay.
+
+    Only an event accepted as the latest shipment state may
+    create or resolve an operational risk alert.
+    """
+
+    params = {
+        **event.model_dump(),
+        "topic": topic,
+        "partition": partition,
+        "offset": offset,
+    }
 
     with conn.transaction():
         with conn.cursor() as cur:
+
+            # 1. Store immutable event history.
             cur.execute(
                 """
                 INSERT INTO logistics.shipment_events (
@@ -63,19 +75,13 @@ def store_event(
                 ON CONFLICT (event_id) DO NOTHING
                 RETURNING event_id
                 """,
-                {
-                    **event.model_dump(),
-                    "topic": topic,
-                    "partition": partition,
-                    "offset": offset,
-                },
+                params,
             )
 
-            inserted = cur.fetchone()
-
-            if inserted is None:
+            if cur.fetchone() is None:
                 return False
 
+            # 2. Update current state only when event is newer.
             cur.execute(
                 """
                 INSERT INTO logistics.shipment_status (
@@ -116,11 +122,39 @@ def store_event(
                     logistics.shipment_status.latest_event_time,
                     logistics.shipment_status.latest_event_id
                 )
+                RETURNING shipment_id
                 """,
-                event.model_dump(),
+                params,
             )
 
-            if event.delay_days >= 5:
+            state_updated = cur.fetchone() is not None
+
+            # Keep older events in history, but never let
+            # them change the latest operational risk state.
+            if not state_updated:
+                return True
+
+            # 3. Resolve historical open alerts on delivery.
+            if event.event_type == "SHIPMENT_DELIVERED":
+                cur.execute(
+                    """
+                    UPDATE logistics.risk_alerts
+                    SET
+                        status = 'RESOLVED',
+                        resolved_at = NOW(),
+                        resolution_event_id = %(event_id)s,
+                        resolution_reason = 'SHIPMENT_DELIVERED'
+                    WHERE shipment_id = %(shipment_id)s
+                      AND status = 'OPEN'
+                    """,
+                    params,
+                )
+
+            # 4. Generate alerts for current delayed shipments.
+            elif (
+                event.event_type == "SHIPMENT_DELAYED"
+                and event.delay_days >= 5
+            ):
                 cur.execute(
                     """
                     INSERT INTO logistics.risk_alerts (
@@ -135,7 +169,7 @@ def store_event(
                     )
                     ON CONFLICT (event_id) DO NOTHING
                     """,
-                    event.model_dump(),
+                    params,
                 )
 
             return True

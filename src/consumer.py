@@ -94,7 +94,8 @@ def main():
                     inserted += 1
                     result = "STORED"
 
-                    if event.delay_days >= 5:
+                    if (event.event_type == "SHIPMENT_DELAYED"
+                        and event.delay_days >= 5):
                         alerts += 1
                 else:
                     duplicates += 1
