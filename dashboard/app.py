@@ -682,6 +682,11 @@ else:
     st.info("No shipments available for investigation.")
 
 
+from predictive_risk import render_predictive_risk
+
+render_predictive_risk()
+
+
 # --------------------------------------------------
 # FOOTER
 # --------------------------------------------------

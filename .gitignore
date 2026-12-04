@@ -11,3 +11,15 @@ data/processed/
 .local_kafka_data/
 
 /jars/*.jar
+
+.venv-airflow/
+.local_airflow/
+
+# Local MLflow tracking and generated artifacts
+mlflow.db
+mlflow.db-*
+mlartifacts/
+mlruns/
+
+# Local backup files
+*.py.bak
