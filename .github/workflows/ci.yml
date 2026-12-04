@@ -12,8 +12,30 @@ on:
 jobs:
   reliability-tests:
     name: Python Reliability Tests
-
     runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: project04
+          POSTGRES_PASSWORD: project04_ci_password
+          POSTGRES_DB: project04_logistics
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U project04 -d project04_logistics"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      DB_NAME: project04_logistics
+      DB_USER: project04
+      DB_PASSWORD: project04_ci_password
+      PYTHONPATH: src
 
     steps:
       - name: Checkout repository
@@ -31,12 +53,17 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
 
+      - name: Initialize PostgreSQL schema
+        env:
+          PGPASSWORD: project04_ci_password
+        run: |
+          psql -h 127.0.0.1 -U project04 -d project04_logistics -v ON_ERROR_STOP=1 -f sql/schema.sql
+          psql -h 127.0.0.1 -U project04 -d project04_logistics -v ON_ERROR_STOP=1 -f sql/02_alert_lifecycle.sql
+
       - name: Validate Python syntax
         run: |
           python -m compileall -q src tests dashboard ml airflow
 
       - name: Run reliability tests
-        env:
-          PYTHONPATH: src
         run: |
           python -m pytest tests/test_reliability.py -q
