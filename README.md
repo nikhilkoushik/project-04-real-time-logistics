@@ -6,6 +6,25 @@ A portfolio-grade engineering prototype that connects **Kafka event streaming**,
 
 > **Scope:** Synthetic logistics data and local development services. The delay-prediction model is an illustrative prototype, **not** validated for production or real-world operational decisions.
 
+<!-- portfolio-gallery -->
+## Dashboard screenshots
+
+These screenshots show the local Streamlit Supply Chain Control Tower using synthetic logistics data.
+
+### Executive overview
+![Executive KPIs: shipments, open and resolved alerts, suppliers](docs/screenshots/executive_overview.png)
+
+### Supplier risk intelligence
+![Supplier risk ranking and delay-weighted exposure](docs/screenshots/supplier_risk.png)
+
+### Historical supplier performance
+![Supplier drill-down and historical delay metrics](docs/screenshots/historical_performance.png)
+
+### Experimental predictive delay risk
+![Synthetic machine-learning delay risk interface](docs/screenshots/predictive_risk.png)
+
+> The delay prediction is a synthetic proof of concept, not a production-validated forecast.
+
 ## Business problem
 
 Supply chain analysts need to identify delayed shipments, understand which suppliers carry the most operational exposure, and trace risk alerts through resolution. Disconnected event records and reports can make it difficult to reconcile the latest shipment state with historical events.
